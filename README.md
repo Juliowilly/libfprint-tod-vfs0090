@@ -1,6 +1,32 @@
 ## Validity Sensor `138a:0090` and `138a:0097` libfprint driver
 #### A linux driver for 2016 ThinkPad's fingerprint readers
 
+> ### This fork: fixes for current libfprint (2026)
+>
+> Upstream has not merged changes since 2020. This branch (`fixes`) gathers the open fixes and
+> adds a few more, so the driver builds and works with libfprint 1.94/1.95 (+tod1).
+>
+> | Fix | Symptom it removes | Author |
+> |---|---|---|
+> | Ignore a late image download state after close (upstream PR #11) | fprintd crashes in `libnss3` or with `double free or corruption` when the device closes during the LED blink | Ryan Kes |
+> | Reset the enroll stage when an enrolment starts (PR #9) | Only the first finger enrolls: `Driver did not set the type on the returned print!` | Ryan Kes |
+> | Report a failed image as a retry (PR #10) | One bad touch ends the whole enrolment or verification (`Image capture failed`) | Ryan Kes |
+> | Report the result after the LED blink (PR #12) | `Device was already claimed`, deactivation timeouts after an unlock | Ryan Kes |
+> | Check image buffer capacity (PR #8) | Heap overflow on an oversized image reply | Guido Nicolas Quadrini |
+> | Drop NSS: OpenSSL HMAC, GLib SHA-256 | `segfault at 70 ... in libnss3.so`; NSS was initialised and shut down on every open/close | Juliowilly |
+> | Validate sizes sent by the device | Out-of-bounds reads/writes and `g_assert` aborts in fprintd (runs as root) on malformed replies | Juliowilly |
+> | Non-deprecated GLib/libfprint calls | Build warnings | Juliowilly |
+>
+> **Tested** on a ThinkPad T460s (`138a:0090`), Ubuntu 26.04, fprintd 1.94.5, libfprint 1.95.1+tod1:
+> three fingers enrolled, verify, `sudo` and GNOME unlock, no fprintd crash.
+>
+> **Install**: take the `.deb` from the [Releases](../../releases), or build it (see [Build](#build) below).
+> The sensor still has to be initialised once with `validity-sensors-tools` (see below).
+>
+> **Not done yet**: the driver strips the HMAC of the records it receives without checking it;
+> the deprecated OpenSSL `EC_KEY` calls still work but should move to the `EVP_PKEY` API.
+
+
 [![See it in action!](https://img.youtube.com/vi/dYe8eKaoUSE/0.jpg)](https://www.youtube.com/watch?v=dYe8eKaoUSE)`
 
 Thanks to the amazing work that [nmikhailov](https://github.com/nmikhailov) did in his [prototype](https://github.com/nmikhailov/Validity90/) and [uunicorn](https://github.com/uunicorn/) in [python-validity](https://github.com/uunicorn/python-validity) and [synaWudfBioUsb-sandbox](https://github.com/uunicorn/synaWudfBioUsb-sandbox), I spent some time in getting a libfprint driver for the `138a:0090` (and `138a:0097`) device up...
@@ -102,3 +128,22 @@ fp:debug [fpi_img_compare_print_data] score 12
 ```
 
 The score is the value the print got for you, compared to each sample that fprint saves... And to match it needs to reach the said threshold (so 12 for now). For my fingers this value seems secure enough, but.... Let's see if we can increase it.
+
+### Build
+
+```bash
+sudo apt install meson ninja-build gcc pkg-config libfprint-2-tod-dev libgusb-dev \
+                 libglib2.0-dev libssl-dev libpixman-1-dev libusb-1.0-0-dev systemd-dev
+meson setup build && ninja -C build
+# Debian/Ubuntu package instead: dpkg-buildpackage -us -uc -b
+```
+
+To try a build without packaging, keep the packaged driver aside first:
+
+```bash
+P=/usr/lib/x86_64-linux-gnu/libfprint-2/tod-1/libfprint-tod-vfs009x.so
+sudo dpkg-divert --local --rename --divert "$P.original" --add "$P"
+sudo install -m 644 build/libfprint-tod-vfs009x.so "$P" && sudo systemctl stop fprintd
+# back to the packaged driver:
+# sudo rm "$P" && sudo dpkg-divert --local --rename --remove "$P" && sudo systemctl stop fprintd
+```
